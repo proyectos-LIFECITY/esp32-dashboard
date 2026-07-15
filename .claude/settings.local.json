@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(dataviz)",
+      "Skill(dataviz:*)",
+      "PowerShell(node --version)",
+      "PowerShell(python --version)"
+    ]
+  }
+}

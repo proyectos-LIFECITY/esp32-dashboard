@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ESP32 · Dashboard de sensores</title>
+<style>
+  :root {
+    --page:           #f9f9f7;
+    --surface-1:      #fcfcfb;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted:     #898781;
+    --grid:           #e1e0d9;
+    --axis:           #c3c2b7;
+    --border:         rgba(11,11,11,0.10);
+    --series-temp:    #2a78d6;  /* slot 1 azul  → temperatura */
+    --series-hum:     #1baf7a;  /* slot 2 aqua  → humedad     */
+    --status-good:    #0ca30c;
+    --status-bad:     #d03b3b;
+    --status-warn:    #fab219;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page:           #0d0d0d;
+      --surface-1:      #1a1a19;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted:     #898781;
+      --grid:           #2c2c2a;
+      --axis:           #383835;
+      --border:         rgba(255,255,255,0.10);
+      --series-temp:    #3987e5;
+      --series-hum:     #199e70;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--page);
+    color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+
+  /* ---------- encabezado ---------- */
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; }
+  header h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.01em; margin-right: auto; }
+  header h1 small { display: block; font-size: 12px; font-weight: 400; color: var(--text-muted); margin-top: 2px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--text-secondary);
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 5px 12px; background: var(--surface-1);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex: none; }
+  .dot.ok  { background: var(--status-good); }
+  .dot.bad { background: var(--status-bad); }
+  .dot.warn{ background: var(--status-warn); }
+  .btn {
+    font: inherit; font-size: 12.5px; color: var(--text-primary);
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  }
+  .btn:hover { border-color: var(--text-muted); }
+
+  /* ---------- panel de configuración ---------- */
+  #cfg {
+    display: none; background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; margin-bottom: 18px;
+  }
+  #cfg.open { display: block; }
+  #cfg .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  #cfg label { display: block; font-size: 11.5px; color: var(--text-muted); margin-bottom: 4px; }
+  #cfg input {
+    font: inherit; font-size: 13px; color: var(--text-primary);
+    background: var(--page); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; min-width: 260px;
+  }
+  #cfg .hint { font-size: 11.5px; color: var(--text-muted); margin-top: 10px; line-height: 1.5; }
+  #cfg code { font-size: 11px; background: var(--page); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+
+  /* ---------- tarjetas de valor ---------- */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .tile {
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px 18px;
+  }
+  .tile .k { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-secondary); }
+  .tile .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .tile .v { font-size: 40px; font-weight: 650; letter-spacing: -0.02em; margin: 6px 0 2px; }
+  .tile .v .u { font-size: 20px; font-weight: 450; color: var(--text-secondary); margin-left: 2px; }
+  .tile .m { font-size: 11.5px; color: var(--text-muted); }
+
+  /* ---------- filtros ---------- */
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; align-items: center; }
+  .chip {
+    font: inherit; font-size: 12px; color: var(--text-secondary);
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 999px; padding: 5px 13px; cursor: pointer;
+  }
+  .chip[aria-pressed="true"] { color: var(--text-primary); font-weight: 600; border-color: var(--text-muted); }
+  .filters .sp { margin-left: auto; font-size: 11.5px; color: var(--text-muted); }
+
+  /* ---------- gráficas ---------- */
+  .card {
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px 18px 10px; margin-bottom: 14px; position: relative;
+  }
+  .card h2 { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+  .card .sub { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+  .chart { width: 100%; height: 220px; margin-top: 8px; display: block; }
+  .chart text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .tooltip {
+    position: absolute; pointer-events: none; display: none; z-index: 5;
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+    padding: 7px 10px; font-size: 12px; color: var(--text-secondary); white-space: nowrap;
+  }
+  .tooltip b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+
+  /* ---------- estado vacío ---------- */
+  #empty {
+    background: var(--surface-1); border: 1px dashed var(--axis); border-radius: 10px;
+    padding: 34px 20px; text-align: center; color: var(--text-secondary);
+    font-size: 13.5px; line-height: 1.7; margin-bottom: 14px;
+  }
+  #empty code { font-size: 12px; background: var(--page); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
+
+  /* ---------- tabla ---------- */
+  #tableCard { display: none; }
+  #tableCard.open { display: block; }
+  #tableCard .tscroll { overflow-x: auto; max-height: 320px; overflow-y: auto; margin-top: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: right; padding: 6px 12px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-muted); font-weight: 500; position: sticky; top: 0; background: var(--surface-1); }
+  td { color: var(--text-secondary); }
+
+  footer { font-size: 11.5px; color: var(--text-muted); line-height: 1.6; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Dashboard ESP32 <small>Temperatura y humedad en tiempo real vía MQTT</small></h1>
+    <span class="pill" id="pillBroker"><span class="dot" id="dotBroker"></span><span id="txtBroker">Conectando…</span></span>
+    <span class="pill" id="pillDevice"><span class="dot" id="dotDevice"></span><span id="txtDevice">ESP32: sin señal</span></span>
+    <button class="btn" id="btnCfg">⚙ Configuración</button>
+    <button class="btn" id="btnTable">☰ Tabla</button>
+    <button class="btn" id="btnCsv">↓ CSV</button>
+    <button class="btn" id="btnClear">✕ Borrar historial</button>
+  </header>
+
+  <section id="cfg">
+    <div class="row">
+      <div>
+        <label for="inBroker">Broker (WebSocket)</label>
+        <input id="inBroker" spellcheck="false">
+      </div>
+      <div>
+        <label for="inTopic">Topic de datos</label>
+        <input id="inTopic" spellcheck="false">
+      </div>
+      <button class="btn" id="btnApply">Reconectar</button>
+    </div>
+    <p class="hint">
+      El ESP32 debe publicar un JSON como <code>{"temp":25.4,"hum":61.2}</code> en el topic de datos.
+      Opcionalmente puede publicar <code>online</code>/<code>offline</code> (retenido, con LWT) en <code id="topicStatus"></code> para el indicador de estado.
+      El broker público de EMQX es gratuito pero abierto: usa un topic difícil de adivinar.
+    </p>
+  </section>
+
+  <div id="empty">
+    <strong>Esperando datos del ESP32…</strong><br>
+    Conectado al broker y suscrito a <code id="emptyTopic"></code>.<br>
+    Carga el sketch de la carpeta <code>esp32/</code> en tu placa y los datos aparecerán aquí automáticamente.
+  </div>
+
+  <section class="tiles" id="tiles" style="display:none">
+    <div class="tile">
+      <div class="k"><span class="swatch" style="background:var(--series-temp)"></span>Temperatura</div>
+      <div class="v"><span id="vTemp">–</span><span class="u">°C</span></div>
+      <div class="m" id="mTemp">–</div>
+    </div>
+    <div class="tile">
+      <div class="k"><span class="swatch" style="background:var(--series-hum)"></span>Humedad</div>
+      <div class="v"><span id="vHum">–</span><span class="u">%</span></div>
+      <div class="m" id="mHum">–</div>
+    </div>
+  </section>
+
+  <div class="filters" id="filters" style="display:none">
+    <button class="chip" data-min="5">5 min</button>
+    <button class="chip" data-min="15">15 min</button>
+    <button class="chip" data-min="60" aria-pressed="true">1 h</button>
+    <button class="chip" data-min="0">Todo</button>
+    <span class="sp" id="ptCount"></span>
+  </div>
+
+  <section class="card" id="cardTemp" style="display:none">
+    <h2>Temperatura</h2>
+    <div class="sub">Grados Celsius (°C)</div>
+    <svg class="chart" id="chartTemp" role="img" aria-label="Gráfica de temperatura en el tiempo"></svg>
+    <div class="tooltip" id="ttTemp"></div>
+  </section>
+
+  <section class="card" id="cardHum" style="display:none">
+    <h2>Humedad relativa</h2>
+    <div class="sub">Porcentaje (%)</div>
+    <svg class="chart" id="chartHum" role="img" aria-label="Gráfica de humedad en el tiempo"></svg>
+    <div class="tooltip" id="ttHum"></div>
+  </section>
+
+  <section class="card" id="tableCard">
+    <h2>Lecturas recientes</h2>
+    <div class="tscroll">
+      <table>
+        <thead><tr><th>Hora</th><th>Temperatura (°C)</th><th>Humedad (%)</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    Broker público gratuito de EMQX (<span id="ftBroker"></span>) · Los datos se guardan localmente en tu navegador (últimas 2000 lecturas).
+  </footer>
+</div>
+
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+"use strict";
+
+/* ================= configuración ================= */
+const DEFAULTS = {
+  broker: "wss://broker.emqx.io:8084/mqtt",
+  topic:  "esp32/jdb-7k42q1/datos",
+};
+const LS_CFG  = "esp32dash.cfg";
+const LS_DATA = "esp32dash.data";
+const MAX_POINTS = 2000;
+
+let cfg = { ...DEFAULTS };
+try { cfg = { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(LS_CFG)) || {}) }; } catch (e) {}
+
+/* topic de estado = mismo prefijo con /estado */
+const statusTopic = () => cfg.topic.replace(/\/[^/]*$/, "") + "/estado";
+
+/* ================= estado ================= */
+let readings = [];                 // [{t, temp, hum}]
+try { readings = JSON.parse(localStorage.getItem(LS_DATA)) || []; } catch (e) {}
+let rangeMin = 60;                 // minutos visibles (0 = todo)
+let client = null;
+
+const $ = id => document.getElementById(id);
+const fmtTime = t => new Date(t).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const fmtNum  = (v, d = 1) => v.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+let saveTimer = null;
+function saveData() {               // throttle: escribe a lo sumo cada 3 s
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try { localStorage.setItem(LS_DATA, JSON.stringify(readings.slice(-MAX_POINTS))); } catch (e) {}
+  }, 3000);
+}
+
+/* ================= MQTT ================= */
+function setBroker(state, msg) {
+  $("dotBroker").className = "dot " + state;
+  $("txtBroker").textContent = msg;
+}
+function setDevice(state, msg) {
+  $("dotDevice").className = "dot " + state;
+  $("txtDevice").textContent = msg;
+}
+
+function connect() {
+  if (client) { try { client.end(true); } catch (e) {} client = null; }
+  setBroker("warn", "Conectando…");
+  setDevice("", "ESP32: sin señal");
+
+  client = mqtt.connect(cfg.broker, {
+    clean: true,
+    connectTimeout: 8000,
+    reconnectPeriod: 4000,
+    clientId: "dash-" + Math.random().toString(16).slice(2, 10),
+  });
+
+  client.on("connect", () => {
+    setBroker("ok", "Broker: conectado");
+    client.subscribe([cfg.topic, statusTopic()]);
+  });
+  client.on("reconnect", () => setBroker("warn", "Reconectando…"));
+  client.on("close",     () => setBroker("bad", "Broker: desconectado"));
+  client.on("error",     () => setBroker("bad", "Error de conexión"));
+
+  client.on("message", (topic, payload) => {
+    const text = payload.toString().trim();
+    if (topic === statusTopic()) {
+      if (!text) return;
+      if (/^online$/i.test(text)) setDevice("ok", "ESP32: en línea");
+      else setDevice("bad", "ESP32: fuera de línea");
+      return;
+    }
+    handleData(text);
+  });
+}
+
+function handleData(text) {
+  let temp = null, hum = null;
+  try {
+    const j = JSON.parse(text);
+    temp = pick(j, ["temp", "temperatura", "temperature", "t"]);
+    hum  = pick(j, ["hum", "humedad", "humidity", "h"]);
+  } catch (e) { return; }           // payload no-JSON: se ignora
+  if (temp === null && hum === null) return;
+
+  readings.push({ t: Date.now(), temp, hum });
+  if (readings.length > MAX_POINTS) readings = readings.slice(-MAX_POINTS);
+  if ($("dotDevice").className !== "dot ok") setDevice("ok", "ESP32: en línea");
+  saveData();
+  render();
+}
+function pick(obj, keys) {
+  for (const k of keys) {
+    const v = Number(obj[k]);
+    if (obj[k] !== undefined && Number.isFinite(v)) return v;
+  }
+  return null;
+}
+
+/* ================= render ================= */
+function visible() {
+  if (!rangeMin) return readings;
+  const from = Date.now() - rangeMin * 60000;
+  return readings.filter(r => r.t >= from);
+}
+
+function render() {
+  const has = readings.length > 0;
+  $("empty").style.display     = has ? "none" : "";
+  $("tiles").style.display     = has ? "" : "none";
+  $("filters").style.display   = has ? "" : "none";
+  $("cardTemp").style.display  = has ? "" : "none";
+  $("cardHum").style.display   = has ? "" : "none";
+  if (!has) return;
+
+  const vis = visible();
+  const last = readings[readings.length - 1];
+
+  /* tarjetas */
+  if (last.temp !== null) $("vTemp").textContent = fmtNum(last.temp);
+  if (last.hum  !== null) $("vHum").textContent  = fmtNum(last.hum);
+  const stat = (key) => {
+    const vals = vis.map(r => r[key]).filter(v => v !== null);
+    if (!vals.length) return "–";
+    return `mín ${fmtNum(Math.min(...vals))} · máx ${fmtNum(Math.max(...vals))} · ${fmtTime(last.t)}`;
+  };
+  $("mTemp").textContent = stat("temp");
+  $("mHum").textContent  = stat("hum");
+  $("ptCount").textContent = `${vis.length} lecturas en el rango`;
+
+  drawChart($("chartTemp"), $("ttTemp"), vis, "temp", "var(--series-temp)", "°C");
+  drawChart($("chartHum"),  $("ttHum"),  vis, "hum",  "var(--series-hum)",  "%");
+  renderTable();
+}
+
+function renderTable() {
+  if (!$("tableCard").classList.contains("open")) return;
+  const rows = visible().slice(-200).reverse();
+  $("tbody").innerHTML = rows.map(r =>
+    `<tr><td>${fmtTime(r.t)}</td><td>${r.temp !== null ? fmtNum(r.temp) : "–"}</td><td>${r.hum !== null ? fmtNum(r.hum) : "–"}</td></tr>`
+  ).join("");
+}
+
+/* ---------- gráfica de línea SVG ---------- */
+function niceTicks(min, max, n = 4) {
+  if (min === max) { min -= 1; max += 1; }
+  const span = max - min;
+  const step0 = span / n;
+  const mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => span / s <= n) || 10 * mag;
+  const lo = Math.floor(min / step) * step;
+  const ticks = [];
+  for (let v = lo; v <= max + step * 0.5; v += step) ticks.push(+v.toFixed(6));
+  return ticks;
+}
+
+function drawChart(svg, tooltip, data, key, color, unit) {
+  const pts = data.filter(r => r[key] !== null);
+  const W = svg.clientWidth || 800, H = svg.clientHeight || 220;
+  const P = { l: 46, r: 14, t: 12, b: 24 };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = "";
+  if (pts.length < 2) {
+    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="12" fill="var(--text-muted)">Se necesitan al menos 2 lecturas…</text>`;
+    return;
+  }
+
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+  let vMin = Math.min(...pts.map(p => p[key])), vMax = Math.max(...pts.map(p => p[key]));
+  const pad = (vMax - vMin) * 0.12 || 1;
+  vMin -= pad; vMax += pad;
+  const yT = niceTicks(vMin, vMax);
+  vMin = Math.min(vMin, yT[0]); vMax = Math.max(vMax, yT[yT.length - 1]);
+
+  const x = t => P.l + (t - t0) / Math.max(1, t1 - t0) * (W - P.l - P.r);
+  const y = v => H - P.b - (v - vMin) / (vMax - vMin) * (H - P.t - P.b);
+
+  let g = "";
+  /* cuadrícula + eje Y */
+  for (const v of yT) {
+    g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/>`;
+    g += `<text x="${P.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-muted)" style="font-variant-numeric:tabular-nums">${fmtNum(v, v % 1 ? 1 : 0)}</text>`;
+  }
+  /* eje X: 4 marcas de tiempo */
+  for (let i = 0; i <= 3; i++) {
+    const t = t0 + (t1 - t0) * i / 3;
+    const anchor = i === 0 ? "start" : i === 3 ? "end" : "middle";
+    g += `<text x="${x(t)}" y="${H - 6}" text-anchor="${anchor}" font-size="11" fill="var(--text-muted)">${fmtTime(t)}</text>`;
+  }
+  g += `<line x1="${P.l}" x2="${W - P.r}" y1="${H - P.b}" y2="${H - P.b}" stroke="var(--axis)" stroke-width="1"/>`;
+
+  /* línea de datos: 2px */
+  const path = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p[key]).toFixed(1)}`).join("");
+  g += `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+
+  /* etiqueta directa del último valor */
+  const lp = pts[pts.length - 1];
+  g += `<circle cx="${x(lp.t)}" cy="${y(lp[key])}" r="4" fill="${color}" stroke="var(--surface-1)" stroke-width="2"/>`;
+
+  /* capa de hover */
+  g += `<line id="ch" x1="0" x2="0" y1="${P.t}" y2="${H - P.b}" stroke="var(--axis)" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>`;
+  g += `<circle id="cm" r="5" fill="${color}" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`;
+  g += `<rect x="${P.l}" y="${P.t}" width="${W - P.l - P.r}" height="${H - P.t - P.b}" fill="transparent"/>`;
+  svg.innerHTML = g;
+
+  const ch = svg.querySelector("#ch"), cm = svg.querySelector("#cm");
+  const hit = svg.querySelector("rect");
+  hit.addEventListener("mousemove", ev => {
+    const box = svg.getBoundingClientRect();
+    const mx = (ev.clientX - box.left) * (W / box.width);
+    /* punto más cercano en X */
+    let best = pts[0], bd = Infinity;
+    for (const p of pts) { const d = Math.abs(x(p.t) - mx); if (d < bd) { bd = d; best = p; } }
+    const px = x(best.t), py = y(best[key]);
+    ch.setAttribute("x1", px); ch.setAttribute("x2", px); ch.setAttribute("visibility", "visible");
+    cm.setAttribute("cx", px); cm.setAttribute("cy", py); cm.setAttribute("visibility", "visible");
+    tooltip.style.display = "block";
+    tooltip.innerHTML = `${fmtTime(best.t)}<br><b>${fmtNum(best[key])} ${unit}</b>`;
+    const card = svg.parentElement.getBoundingClientRect();
+    let tx = ev.clientX - card.left + 14;
+    if (tx + 120 > card.width) tx -= 140;
+    tooltip.style.left = tx + "px";
+    tooltip.style.top = (ev.clientY - card.top - 14) + "px";
+  });
+  hit.addEventListener("mouseleave", () => {
+    ch.setAttribute("visibility", "hidden");
+    cm.setAttribute("visibility", "hidden");
+    tooltip.style.display = "none";
+  });
+}
+
+/* ================= UI ================= */
+function initUI() {
+  $("inBroker").value = cfg.broker;
+  $("inTopic").value  = cfg.topic;
+  $("topicStatus").textContent = statusTopic();
+  $("emptyTopic").textContent  = cfg.topic;
+  $("ftBroker").textContent    = cfg.broker.replace(/^wss?:\/\//, "").replace(/\/.*$/, "");
+
+  $("btnCfg").onclick = () => $("cfg").classList.toggle("open");
+  $("btnApply").onclick = () => {
+    cfg.broker = $("inBroker").value.trim() || DEFAULTS.broker;
+    cfg.topic  = $("inTopic").value.trim()  || DEFAULTS.topic;
+    localStorage.setItem(LS_CFG, JSON.stringify(cfg));
+    $("topicStatus").textContent = statusTopic();
+    $("emptyTopic").textContent  = cfg.topic;
+    $("ftBroker").textContent    = cfg.broker.replace(/^wss?:\/\//, "").replace(/\/.*$/, "");
+    connect();
+  };
+  $("btnTable").onclick = () => { $("tableCard").classList.toggle("open"); renderTable(); };
+  $("btnCsv").onclick = exportCsv;
+  $("btnClear").onclick = () => {
+    if (!confirm("¿Borrar todo el historial guardado en este navegador?")) return;
+    readings = [];
+    localStorage.removeItem(LS_DATA);
+    render();
+  };
+
+  document.querySelectorAll(".chip").forEach(ch => {
+    ch.onclick = () => {
+      document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", "false"));
+      ch.setAttribute("aria-pressed", "true");
+      rangeMin = Number(ch.dataset.min);
+      render();
+    };
+  });
+
+  window.addEventListener("resize", render);
+  /* refresco periódico para que la ventana temporal avance aunque no lleguen datos */
+  setInterval(() => { if (readings.length) render(); }, 15000);
+}
+
+function exportCsv() {
+  const rows = [["fecha_hora", "temperatura_C", "humedad_pct"]];
+  for (const r of readings) {
+    rows.push([new Date(r.t).toISOString(), r.temp ?? "", r.hum ?? ""]);
+  }
+  const blob = new Blob([rows.map(r => r.join(",")).join("\n")], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "esp32_datos.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+initUI();
+render();
+connect();
+</script>
+</body>
+</html>
